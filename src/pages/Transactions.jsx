@@ -50,10 +50,27 @@ const Transactions = () => {
   // Search & Filter States
   const urlSearch = searchParams.get('search') || '';
   const [searchTerm, setSearchTerm] = useState(urlSearch);
+  const [filterMonth, setFilterMonth] = useState(''); // '' = all months, or 'yyyy-MM'
   const [filterCategory, setFilterCategory] = useState('');
   const [filterPaymentMethod, setFilterPaymentMethod] = useState('');
   const [filterType, setFilterType] = useState('all'); // 'all', 'income', 'expense'
   const [sortBy, setSortBy] = useState('date-desc'); // 'date-desc', 'date-asc', 'amount-desc', 'amount-asc'
+  const [showFilters, setShowFilters] = useState(false);
+
+  const activeFilterCount =
+    (filterCategory ? 1 : 0) +
+    (filterPaymentMethod ? 1 : 0) +
+    (filterType !== 'all' ? 1 : 0);
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setFilterMonth('');
+    setFilterCategory('');
+    setFilterPaymentMethod('');
+    setFilterType('all');
+    setSortBy('date-desc');
+    setCurrentPage(1);
+  };
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -67,6 +84,11 @@ const Transactions = () => {
 
   const handleSearchChange = (val) => {
     setSearchTerm(val);
+    setCurrentPage(1);
+  };
+
+  const handleMonthChange = (val) => {
+    setFilterMonth(val);
     setCurrentPage(1);
   };
 
@@ -122,20 +144,41 @@ const Transactions = () => {
     return unsubscribe;
   }, [user]);
 
+  const monthsList = useMemo(() => {
+    const monthMap = new Map();
+    transactions.forEach(tx => {
+      if (!tx.parsedDate || isNaN(tx.parsedDate.getTime())) return;
+      const key = format(tx.parsedDate, 'yyyy-MM');
+      if (!monthMap.has(key)) {
+        monthMap.set(key, format(tx.parsedDate, 'MMMM yyyy'));
+      }
+    });
+    return Array.from(monthMap.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([value, label]) => ({ value, label }));
+  }, [transactions]);
+
   const stats = useMemo(() => {
-    const income = transactions
+    const scopedTxs = filterMonth
+      ? transactions.filter(tx => tx.parsedDate && format(tx.parsedDate, 'yyyy-MM') === filterMonth)
+      : transactions;
+
+    const income = scopedTxs
       .filter(tx => tx.amount > 0)
       .reduce((sum, tx) => sum + tx.amount, 0);
-    const spending = transactions
+    const spending = scopedTxs
       .filter(tx => tx.amount < 0)
       .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
     const balance = income - spending;
 
     return { income, spending, balance };
-  }, [transactions]);
+  }, [transactions, filterMonth]);
 
   const filteredTransactions = useMemo(() => {
     return transactions.filter(tx => {
+      const matchMonth = filterMonth
+        ? (tx.parsedDate && format(tx.parsedDate, 'yyyy-MM') === filterMonth)
+        : true;
       const matchSearch = searchTerm 
         ? (tx.description?.toLowerCase().includes(searchTerm.toLowerCase()) || 
            tx.category?.toLowerCase().includes(searchTerm.toLowerCase()))
@@ -146,7 +189,7 @@ const Transactions = () => {
         : true;
       const matchType = filterType === 'all' ? true : 
                         filterType === 'income' ? tx.amount > 0 : tx.amount < 0;
-      return matchSearch && matchCategory && matchPaymentMethod && matchType;
+      return matchMonth && matchSearch && matchCategory && matchPaymentMethod && matchType;
     }).sort((a, b) => {
       if (sortBy === 'date-desc') return b.parsedDate - a.parsedDate;
       if (sortBy === 'date-asc') return a.parsedDate - b.parsedDate;
@@ -154,7 +197,7 @@ const Transactions = () => {
       if (sortBy === 'amount-asc') return Math.abs(a.amount) - Math.abs(b.amount);
       return 0;
     });
-  }, [transactions, searchTerm, filterCategory, filterPaymentMethod, filterType, sortBy]);
+  }, [transactions, filterMonth, searchTerm, filterCategory, filterPaymentMethod, filterType, sortBy]);
 
   const totalPages = Math.ceil(filteredTransactions.length / itemsPerPage) || 1;
   const paginatedTransactions = filteredTransactions.slice(
@@ -193,7 +236,8 @@ const Transactions = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `spendwise_transactions_${format(new Date(), 'yyyy-MM-dd')}.csv`);
+    const fileSuffix = filterMonth || format(new Date(), 'yyyy-MM-dd');
+    link.setAttribute("download", `spendwise_transactions_${fileSuffix}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -313,102 +357,148 @@ const Transactions = () => {
 
       {/* Main Filter & Table Card */}
       <Card className="p-4 sm:p-6">
-        {/* Search & Filters Header */}
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 sm:gap-4 mb-6">
-          {/* Search bar inside Transactions */}
-          <div className="relative w-full lg:max-w-md">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-            <input 
-              type="text" 
-              placeholder="Search description, category..."
-              value={searchTerm}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              className="w-full pl-10 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all text-gray-900"
-            />
-            {searchTerm && (
-              <button 
-                onClick={() => handleSearchChange('')} 
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
+        {/* Search & Clean Primary Controls */}
+        <div className="space-y-3 mb-6">
+          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            {/* Search bar */}
+            <div className="relative flex-1 md:max-w-sm">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+              <input 
+                type="text" 
+                placeholder="Search description, category..."
+                value={searchTerm}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                className="w-full pl-10 pr-8 py-2.5 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-medium focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all text-gray-900 dark:text-slate-100"
+              />
+              {searchTerm && (
+                <button 
+                  onClick={() => handleSearchChange('')} 
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
 
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-3">
-              {/* Category Filter */}
-              <select 
-                value={filterCategory} 
-                onChange={(e) => handleCategoryChange(e.target.value)}
-                className="w-full sm:w-auto bg-gray-50 border border-gray-200 text-gray-800 text-xs sm:text-sm font-semibold rounded-xl px-3 py-2.5 focus:ring-2 focus:ring-brand-primary outline-none"
+            {/* Primary Controls: Month, Sort, Filters toggle */}
+            <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+              <select
+                value={filterMonth}
+                onChange={(e) => handleMonthChange(e.target.value)}
+                className="flex-1 sm:flex-initial bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs sm:text-sm font-semibold rounded-xl px-3 py-2.5 focus:ring-2 focus:ring-brand-primary outline-none"
+                aria-label="Filter by month"
               >
-                <option value="">All Categories</option>
-                {categoriesList.map(cat => (
-                  <option key={cat} value={cat}>{cat}</option>
+                <option value="">All Months</option>
+                {monthsList.map(m => (
+                  <option key={m.value} value={m.value}>{m.label}</option>
                 ))}
               </select>
 
-              {/* Payment Method Filter */}
-              <select 
-                value={filterPaymentMethod} 
-                onChange={(e) => {
-                  setFilterPaymentMethod(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full sm:w-auto bg-gray-50 border border-gray-200 text-gray-800 text-xs sm:text-sm font-semibold rounded-xl px-3 py-2.5 focus:ring-2 focus:ring-brand-primary outline-none"
-              >
-                <option value="">All Payment Modes</option>
-                <option value="Online / UPI">⚡ Online / UPI</option>
-                <option value="Cash">💵 Cash</option>
-                <option value="Card">💳 Card</option>
-                <option value="Net Banking">🏦 Net Banking</option>
-              </select>
-
-              {/* Sort Dropdown */}
               <select 
                 value={sortBy} 
                 onChange={(e) => handleSortChange(e.target.value)}
-                className="w-full sm:w-auto bg-gray-50 border border-gray-200 text-gray-800 text-xs sm:text-sm font-semibold rounded-xl px-3 py-2.5 focus:ring-2 focus:ring-brand-primary outline-none"
+                className="flex-1 sm:flex-initial bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs sm:text-sm font-semibold rounded-xl px-3 py-2.5 focus:ring-2 focus:ring-brand-primary outline-none"
+                aria-label="Sort transactions"
               >
                 <option value="date-desc">Newest First</option>
                 <option value="date-asc">Oldest First</option>
                 <option value="amount-desc">Highest Amount</option>
                 <option value="amount-asc">Lowest Amount</option>
               </select>
-            </div>
 
-            {/* Type Selector (All / Income / Expense) */}
-            <div className="flex items-center justify-between sm:justify-start bg-gray-100 p-1 rounded-xl">
-              <button 
-                onClick={() => handleTypeChange('all')} 
+              <button
+                type="button"
+                onClick={() => setShowFilters(prev => !prev)}
                 className={twMerge(
-                  "flex-1 sm:flex-initial px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-center", 
-                  filterType === 'all' ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-700"
+                  "inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border transition-all",
+                  showFilters || activeFilterCount > 0
+                    ? "bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800 text-brand-primary dark:text-blue-400"
+                    : "bg-gray-50 dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-700"
                 )}
               >
-                All
-              </button>
-              <button 
-                onClick={() => handleTypeChange('income')} 
-                className={twMerge(
-                  "flex-1 sm:flex-initial px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-center", 
-                  filterType === 'income' ? "bg-white text-green-600 shadow-sm" : "text-gray-500 hover:text-gray-700"
+                <Filter size={15} />
+                <span>Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.5 text-[10px] font-black rounded-full bg-brand-primary text-white leading-none">
+                    {activeFilterCount}
+                  </span>
                 )}
-              >
-                Income
-              </button>
-              <button 
-                onClick={() => handleTypeChange('expense')} 
-                className={twMerge(
-                  "flex-1 sm:flex-initial px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-center", 
-                  filterType === 'expense' ? "bg-white text-danger shadow-sm" : "text-gray-500 hover:text-gray-700"
-                )}
-              >
-                Expense
               </button>
             </div>
           </div>
+
+          {/* Collapsible Secondary Filters */}
+          {showFilters && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-gray-50/80 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-700/70 animate-in fade-in duration-150">
+              <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                <select 
+                  value={filterCategory} 
+                  onChange={(e) => handleCategoryChange(e.target.value)}
+                  className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-brand-primary outline-none"
+                >
+                  <option value="">All Categories</option>
+                  {categoriesList.map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+
+                <select 
+                  value={filterPaymentMethod} 
+                  onChange={(e) => {
+                    setFilterPaymentMethod(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-brand-primary outline-none"
+                >
+                  <option value="">All Payment Modes</option>
+                  <option value="Online / UPI">⚡ Online / UPI</option>
+                  <option value="Cash">💵 Cash</option>
+                  <option value="Card">💳 Card</option>
+                  <option value="Net Banking">🏦 Net Banking</option>
+                </select>
+
+                <div className="flex items-center bg-gray-100 dark:bg-slate-900 p-1 rounded-xl border border-gray-200/70 dark:border-slate-700">
+                  <button 
+                    onClick={() => handleTypeChange('all')} 
+                    className={twMerge(
+                      "px-3 py-1 text-xs font-bold rounded-lg transition-all", 
+                      filterType === 'all' ? "bg-white dark:bg-slate-700 text-gray-900 dark:text-white shadow-sm" : "text-gray-500 dark:text-slate-400 hover:text-gray-700"
+                    )}
+                  >
+                    All
+                  </button>
+                  <button 
+                    onClick={() => handleTypeChange('income')} 
+                    className={twMerge(
+                      "px-3 py-1 text-xs font-bold rounded-lg transition-all", 
+                      filterType === 'income' ? "bg-white dark:bg-slate-700 text-green-600 dark:text-green-400 shadow-sm" : "text-gray-500 dark:text-slate-400 hover:text-gray-700"
+                    )}
+                  >
+                    Income
+                  </button>
+                  <button 
+                    onClick={() => handleTypeChange('expense')} 
+                    className={twMerge(
+                      "px-3 py-1 text-xs font-bold rounded-lg transition-all", 
+                      filterType === 'expense' ? "bg-white dark:bg-slate-700 text-danger dark:text-red-400 shadow-sm" : "text-gray-500 dark:text-slate-400 hover:text-gray-700"
+                    )}
+                  >
+                    Expense
+                  </button>
+                </div>
+              </div>
+
+              {(activeFilterCount > 0 || filterMonth || searchTerm || sortBy !== 'date-desc') && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-xs font-bold text-gray-500 dark:text-slate-400 hover:text-danger dark:hover:text-red-400 px-2 py-1 transition-colors"
+                >
+                  Reset all
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Empty State */}

@@ -30,7 +30,7 @@ const preprocessImageForFastOcr = async (fileOrBlob) => {
 
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const MAX_DIM = 950; // Optimal speed/accuracy trade-off for receipts
+      const MAX_DIM = 1400; // High enough to preserve decimal points and digits on thermal receipts
       let { width, height } = img;
 
       if (width > height) {

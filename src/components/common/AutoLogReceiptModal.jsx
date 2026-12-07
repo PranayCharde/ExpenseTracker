@@ -12,10 +12,11 @@ import {
   CreditCard, 
   RotateCcw,
   AlertCircle,
-  FileText
+  FileText,
+  Edit3
 } from 'lucide-react';
 import { db, auth, storage } from '../../firebase';
-import { collection, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, doc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { useCurrency } from '../../hooks/useCurrency';
 import { compressReceiptImage, compressReceiptToBlob } from '../../utils/receiptHelper';
@@ -33,6 +34,9 @@ export default function AutoLogReceiptModal({ isOpen, onClose, onTransactionLogg
   const [isDragging, setIsDragging] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [loggedData, setLoggedData] = useState(null);
+  const [isEditingAmount, setIsEditingAmount] = useState(false);
+  const [editAmountValue, setEditAmountValue] = useState('');
+  const [isUpdatingAmount, setIsUpdatingAmount] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -43,6 +47,8 @@ export default function AutoLogReceiptModal({ isOpen, onClose, onTransactionLogg
       setErrorMessage('');
       setLoggedData(null);
       setIsDragging(false);
+      setIsEditingAmount(false);
+      setEditAmountValue('');
     }
   }, [isOpen]);
 
@@ -171,6 +177,24 @@ export default function AutoLogReceiptModal({ isOpen, onClose, onTransactionLogg
       console.error('[AutoLog] Save error:', saveErr);
       setErrorMessage('Failed to record transaction in ledger. Please check connection.');
       setStep('error');
+    }
+  };
+
+  const handleSaveCorrectedAmount = async () => {
+    const parsed = parseFloat(editAmountValue);
+    if (isNaN(parsed) || parsed <= 0 || !loggedData?.id || !auth.currentUser) return;
+
+    setIsUpdatingAmount(true);
+    try {
+      await updateDoc(doc(db, 'users', auth.currentUser.uid, 'transactions', loggedData.id), {
+        amount: -Math.abs(parsed)
+      });
+      setLoggedData(prev => ({ ...prev, amount: parsed }));
+      setIsEditingAmount(false);
+    } catch (err) {
+      console.error('[AutoLog] Amount update error:', err);
+    } finally {
+      setIsUpdatingAmount(false);
     }
   };
 
@@ -335,14 +359,56 @@ export default function AutoLogReceiptModal({ isOpen, onClose, onTransactionLogg
 
               {/* Parsed Summary Card */}
               <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3">
-                <div className="flex items-baseline justify-between pb-3 border-b border-gray-200">
-                  <div>
+                <div className="flex items-baseline justify-between pb-3 border-b border-gray-200 gap-2">
+                  <div className="flex-1">
                     <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Amount Paid</p>
-                    <p className="text-2xl font-black text-rose-600 tracking-tight">
-                      -{formatCurrency(loggedData.amount)}
-                    </p>
+                    {isEditingAmount ? (
+                      <div className="flex items-center gap-2 mt-1">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editAmountValue}
+                          onChange={(e) => setEditAmountValue(e.target.value)}
+                          className="w-32 px-2.5 py-1.5 text-sm font-bold text-gray-900 bg-white border border-emerald-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          disabled={isUpdatingAmount}
+                          onClick={handleSaveCorrectedAmount}
+                          className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg disabled:opacity-50"
+                        >
+                          {isUpdatingAmount ? 'Saving...' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingAmount(false)}
+                          className="px-2 py-1.5 text-xs font-semibold text-gray-500 hover:text-gray-700"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <p className="text-2xl font-black text-rose-600 tracking-tight">
+                          -{formatCurrency(loggedData.amount)}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditAmountValue(String(loggedData.amount));
+                            setIsEditingAmount(true);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-500 hover:text-emerald-700 bg-white border border-gray-200 px-2 py-0.5 rounded-lg transition-colors"
+                          title="Fix scanned amount"
+                        >
+                          <Edit3 size={11} />
+                          Edit
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-1 rounded-lg">
+                  <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-1 rounded-lg shrink-0">
                     Auto-Logged
                   </span>
                 </div>
