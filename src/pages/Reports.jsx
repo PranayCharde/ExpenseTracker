@@ -9,7 +9,8 @@ import {
   Layers,
   Sparkles,
   ArrowUpRight,
-  ArrowDownRight
+  ArrowDownRight,
+  Printer
 } from 'lucide-react';
 import Card from '../components/common/Card';
 import Button from '../components/common/Button';
@@ -267,11 +268,20 @@ const Reports = () => {
           </div>
 
           <Button 
+            variant="secondary"
+            onClick={() => window.print()}
+            icon={Printer}
+            className="rounded-xl text-xs sm:text-sm font-bold shadow-sm whitespace-nowrap print:hidden"
+          >
+            PDF Statement
+          </Button>
+
+          <Button 
             onClick={handleExportCSV} 
             icon={Download} 
-            className="rounded-xl text-xs sm:text-sm font-bold shadow-md shadow-blue-100 whitespace-nowrap"
+            className="rounded-xl text-xs sm:text-sm font-bold shadow-md shadow-blue-100 whitespace-nowrap print:hidden"
           >
-            Export Report
+            Export CSV
           </Button>
         </div>
       </div>

@@ -10,7 +10,11 @@ import {
   X,
   Sparkles,
   ShieldCheck,
-  Banknote
+  Banknote,
+  Repeat,
+  PiggyBank,
+  Users,
+  Landmark
 } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { useAuth } from '../../context/AuthContext';
@@ -79,7 +83,11 @@ const Sidebar = ({ isOpen, onClose }) => {
         <SidebarItem icon={LayoutDashboard} label="Dashboard" to="/dashboard" onClick={onClose} />
         <SidebarItem icon={Receipt} label="Transactions" to="/transactions" onClick={onClose} />
         <SidebarItem icon={Banknote} label="Cash in Hand" to="/cash" onClick={onClose} />
+        <SidebarItem icon={Landmark} label="Accounts" to="/accounts" onClick={onClose} />
         <SidebarItem icon={Wallet} label="Budgets" to="/budgets" onClick={onClose} />
+        <SidebarItem icon={Repeat} label="Recurring Bills" to="/recurring" onClick={onClose} />
+        <SidebarItem icon={PiggyBank} label="Savings Goals" to="/goals" onClick={onClose} />
+        <SidebarItem icon={Users} label="Split Bills" to="/splits" onClick={onClose} />
         <SidebarItem icon={PieChart} label="Reports" to="/reports" onClick={onClose} />
         <SidebarItem icon={Settings} label="Settings" to="/settings" onClick={onClose} />
       </nav>

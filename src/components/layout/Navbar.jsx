@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   Search, 
   Bell, 
@@ -10,8 +10,12 @@ import {
   Sun, 
   CheckCircle2, 
   ShieldAlert,
-  Wallet
+  Wallet,
+  AlertTriangle,
+  Clock
 } from 'lucide-react';
+import { collection, query, onSnapshot } from 'firebase/firestore';
+import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useNavigate } from 'react-router-dom';
@@ -25,9 +29,98 @@ const Navbar = ({ onToggleSidebar }) => {
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [txs, setTxs] = useState([]);
+  const [budgets, setBudgets] = useState([]);
+  const [bills, setBills] = useState([]);
 
   const profileRef = useRef(null);
   const notificationsRef = useRef(null);
+
+  // Subscribe to live data for proactive budget & bill alerts
+  useEffect(() => {
+    if (!user) return;
+    const unsubTx = onSnapshot(query(collection(db, 'users', user.uid, 'transactions')), (snap) => {
+      setTxs(snap.docs.map((d) => d.data()));
+    });
+    const unsubB = onSnapshot(query(collection(db, 'users', user.uid, 'budgets')), (snap) => {
+      setBudgets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    const unsubR = onSnapshot(query(collection(db, 'users', user.uid, 'recurring_bills')), (snap) => {
+      setBills(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    return () => {
+      unsubTx();
+      unsubB();
+      unsubR();
+    };
+  }, [user]);
+
+  const liveAlerts = useMemo(() => {
+    const alerts = [];
+    const now = new Date();
+    const yr = now.getFullYear();
+    const mo = now.getMonth();
+    const monthKey = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const todayDay = now.getDate();
+
+    const catSpend = {};
+    txs.forEach((t) => {
+      if (t.amount >= 0) return;
+      const d = t.date?.toDate ? t.date.toDate() : new Date(t.date || t.createdAt);
+      if (d && !isNaN(d.getTime()) && d.getFullYear() === yr && d.getMonth() === mo) {
+        const cat = t.category || 'Other';
+        catSpend[cat] = (catSpend[cat] || 0) + Math.abs(t.amount);
+      }
+    });
+
+    budgets.forEach((b) => {
+      const limit = Number(b.goal || b.limit || b.amount) || 0;
+      if (limit <= 0) return;
+      const spent = catSpend[b.category] || 0;
+      const pct = Math.round((spent / limit) * 100);
+      if (pct >= 100) {
+        alerts.push({
+          id: `b_over_${b.id}`,
+          type: 'danger',
+          title: `Budget Exceeded: ${b.category}`,
+          desc: `Used ${pct}% of your monthly ${b.category} budget.`,
+          route: '/budgets'
+        });
+      } else if (pct >= 80) {
+        alerts.push({
+          id: `b_warn_${b.id}`,
+          type: 'warning',
+          title: `Budget Alert: ${b.category}`,
+          desc: `Reached ${pct}% of your monthly limit.`,
+          route: '/budgets'
+        });
+      }
+    });
+
+    bills.forEach((bill) => {
+      if (bill.isActive === false || bill.lastPaidMonth === monthKey) return;
+      const diff = (Number(bill.dueDay) || 1) - todayDay;
+      if (diff < 0) {
+        alerts.push({
+          id: `r_over_${bill.id}`,
+          type: 'danger',
+          title: `Bill Overdue: ${bill.name}`,
+          desc: `Was due ${Math.abs(diff)} day(s) ago.`,
+          route: '/recurring'
+        });
+      } else if (diff <= 3) {
+        alerts.push({
+          id: `r_due_${bill.id}`,
+          type: 'warning',
+          title: `Upcoming Bill: ${bill.name}`,
+          desc: diff === 0 ? 'Due today!' : `Due in ${diff} day(s).`,
+          route: '/recurring'
+        });
+      }
+    });
+
+    return alerts;
+  }, [txs, budgets, bills]);
 
   // Close dropdowns when clicking outside
   useEffect(() => {
@@ -110,16 +203,48 @@ const Navbar = ({ onToggleSidebar }) => {
             aria-label="View notifications"
           >
             <Bell size={19} />
-            <span className="absolute top-2 right-2 w-2 h-2 bg-brand-primary rounded-full ring-2 ring-white dark:ring-slate-900"></span>
+            {liveAlerts.length > 0 ? (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-danger text-white text-[10px] font-black rounded-full flex items-center justify-center ring-2 ring-white dark:ring-slate-900">
+                {liveAlerts.length}
+              </span>
+            ) : (
+              <span className="absolute top-2 right-2 w-2 h-2 bg-brand-primary rounded-full ring-2 ring-white dark:ring-slate-900"></span>
+            )}
           </button>
 
           {notificationsOpen && (
             <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-88 max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-gray-100 dark:border-slate-800 p-4 z-50 animate-in fade-in zoom-in-95 duration-200">
               <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-slate-800 mb-3">
-                <h4 className="text-sm font-bold text-gray-900 dark:text-white">Notifications</h4>
-                <span className="text-[10px] font-bold bg-blue-50 dark:bg-blue-950 text-brand-primary dark:text-blue-400 px-2 py-0.5 rounded-full uppercase">Recent</span>
+                <h4 className="text-sm font-bold text-gray-900 dark:text-white">Alerts & Notifications</h4>
+                <span className="text-[10px] font-bold bg-blue-50 dark:bg-blue-950 text-brand-primary dark:text-blue-400 px-2 py-0.5 rounded-full uppercase">
+                  {liveAlerts.length > 0 ? `${liveAlerts.length} Active` : 'All Clear'}
+                </span>
               </div>
-              <div className="space-y-3">
+              <div className="space-y-2.5 max-h-72 overflow-y-auto no-scrollbar">
+                {liveAlerts.map((al) => (
+                  <button
+                    key={al.id}
+                    type="button"
+                    onClick={() => {
+                      setNotificationsOpen(false);
+                      navigate(al.route);
+                    }}
+                    className="w-full text-left flex items-start gap-3 p-2.5 rounded-xl hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                      al.type === 'danger'
+                        ? 'bg-red-50 dark:bg-red-950/60 text-danger dark:text-red-400'
+                        : 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                    }`}>
+                      {al.type === 'danger' ? <AlertTriangle size={16} /> : <Clock size={16} />}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-gray-900 dark:text-white">{al.title}</p>
+                      <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">{al.desc}</p>
+                    </div>
+                  </button>
+                ))}
+
                 <div className="flex items-start gap-3 p-2.5 rounded-xl hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors">
                   <div className="w-8 h-8 rounded-lg bg-green-50 dark:bg-green-950/60 text-green-600 dark:text-green-400 flex items-center justify-center shrink-0 mt-0.5">
                     <CheckCircle2 size={16} />
@@ -127,16 +252,6 @@ const Navbar = ({ onToggleSidebar }) => {
                   <div>
                     <p className="text-xs font-semibold text-gray-900 dark:text-white">Cloud Sync Active</p>
                     <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">Real-time sync with Google Firebase is connected.</p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3 p-2.5 rounded-xl hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-brand-primary dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
-                    <Wallet size={16} />
-                  </div>
-                  <div>
-                    <p className="text-xs font-semibold text-gray-900 dark:text-white">Budget Tracker Ready</p>
-                    <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">Set monthly limits to keep your expenses on target.</p>
                   </div>
                 </div>
               </div>

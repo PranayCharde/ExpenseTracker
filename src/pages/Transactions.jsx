@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Download, 
   Printer, 
@@ -428,77 +429,86 @@ const Transactions = () => {
           </div>
 
           {/* Collapsible Secondary Filters */}
-          {showFilters && (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-gray-50/80 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-700/70 animate-in fade-in duration-150">
-              <div className="flex flex-wrap items-center gap-2.5 flex-1">
-                <select 
-                  value={filterCategory} 
-                  onChange={(e) => handleCategoryChange(e.target.value)}
-                  className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-brand-primary outline-none"
-                >
-                  <option value="">All Categories</option>
-                  {categoriesList.map(cat => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
-                </select>
+          <AnimatePresence initial={false}>
+            {showFilters && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+                className="overflow-hidden"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-gray-50/80 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-700/70">
+                  <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                    <select 
+                      value={filterCategory} 
+                      onChange={(e) => handleCategoryChange(e.target.value)}
+                      className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-brand-primary outline-none"
+                    >
+                      <option value="">All Categories</option>
+                      {categoriesList.map(cat => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                    </select>
 
-                <select 
-                  value={filterPaymentMethod} 
-                  onChange={(e) => {
-                    setFilterPaymentMethod(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-brand-primary outline-none"
-                >
-                  <option value="">All Payment Modes</option>
-                  <option value="Online / UPI">⚡ Online / UPI</option>
-                  <option value="Cash">💵 Cash</option>
-                  <option value="Card">💳 Card</option>
-                  <option value="Net Banking">🏦 Net Banking</option>
-                </select>
+                    <select 
+                      value={filterPaymentMethod} 
+                      onChange={(e) => {
+                        setFilterPaymentMethod(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-100 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-brand-primary outline-none"
+                    >
+                      <option value="">All Payment Modes</option>
+                      <option value="Online / UPI">⚡ Online / UPI</option>
+                      <option value="Cash">💵 Cash</option>
+                      <option value="Card">💳 Card</option>
+                      <option value="Net Banking">🏦 Net Banking</option>
+                    </select>
 
-                <div className="flex items-center bg-gray-100 dark:bg-slate-900 p-1 rounded-xl border border-gray-200/70 dark:border-slate-700">
-                  <button 
-                    onClick={() => handleTypeChange('all')} 
-                    className={twMerge(
-                      "px-3 py-1 text-xs font-bold rounded-lg transition-all", 
-                      filterType === 'all' ? "bg-white dark:bg-slate-700 text-gray-900 dark:text-white shadow-sm" : "text-gray-500 dark:text-slate-400 hover:text-gray-700"
-                    )}
-                  >
-                    All
-                  </button>
-                  <button 
-                    onClick={() => handleTypeChange('income')} 
-                    className={twMerge(
-                      "px-3 py-1 text-xs font-bold rounded-lg transition-all", 
-                      filterType === 'income' ? "bg-white dark:bg-slate-700 text-green-600 dark:text-green-400 shadow-sm" : "text-gray-500 dark:text-slate-400 hover:text-gray-700"
-                    )}
-                  >
-                    Income
-                  </button>
-                  <button 
-                    onClick={() => handleTypeChange('expense')} 
-                    className={twMerge(
-                      "px-3 py-1 text-xs font-bold rounded-lg transition-all", 
-                      filterType === 'expense' ? "bg-white dark:bg-slate-700 text-danger dark:text-red-400 shadow-sm" : "text-gray-500 dark:text-slate-400 hover:text-gray-700"
-                    )}
-                  >
-                    Expense
-                  </button>
+                    <div className="flex items-center bg-gray-100 dark:bg-slate-900 p-1 rounded-xl border border-gray-200/70 dark:border-slate-700">
+                      {[
+                        { id: 'all', label: 'All', activeColor: 'text-gray-900 dark:text-white' },
+                        { id: 'income', label: 'Income', activeColor: 'text-green-600 dark:text-green-400' },
+                        { id: 'expense', label: 'Expense', activeColor: 'text-danger dark:text-red-400' }
+                      ].map(tab => {
+                        const isActive = filterType === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            onClick={() => handleTypeChange(tab.id)}
+                            className={twMerge(
+                              "relative px-3 py-1 text-xs font-bold rounded-lg transition-colors",
+                              isActive ? tab.activeColor : "text-gray-500 dark:text-slate-400 hover:text-gray-700"
+                            )}
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="txTypePill"
+                                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                                className="absolute inset-0 bg-white dark:bg-slate-700 rounded-lg shadow-sm"
+                              />
+                            )}
+                            <span className="relative z-10">{tab.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {(activeFilterCount > 0 || filterMonth || searchTerm || sortBy !== 'date-desc') && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="text-xs font-bold text-gray-500 dark:text-slate-400 hover:text-danger dark:hover:text-red-400 px-2 py-1 transition-colors"
+                    >
+                      Reset all
+                    </button>
+                  )}
                 </div>
-              </div>
-
-              {(activeFilterCount > 0 || filterMonth || searchTerm || sortBy !== 'date-desc') && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="text-xs font-bold text-gray-500 dark:text-slate-400 hover:text-danger dark:hover:text-red-400 px-2 py-1 transition-colors"
-                >
-                  Reset all
-                </button>
-              )}
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Empty State */}

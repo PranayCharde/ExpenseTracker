@@ -53,13 +53,13 @@ const Logo = ({
         selectedSize.box
       )}>
         <img 
-          src="/logo.svg" 
+          src="/logo.png" 
           alt="SpendWise Logo" 
-          className={twMerge('object-contain w-full h-full', selectedSize.img)} 
+          className={twMerge('object-cover w-full h-full', selectedSize.img)} 
           onError={(e) => {
-            // Fallback to logo.png if SVG fails
+            // Fallback to logo.svg if PNG fails
             e.target.onerror = null;
-            e.target.src = '/logo.png';
+            e.target.src = '/logo.svg';
           }}
         />
       </div>

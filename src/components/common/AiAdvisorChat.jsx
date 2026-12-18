@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Sparkles, 
   Send, 
@@ -239,33 +240,49 @@ export default function AiAdvisorChat() {
   return (
     <>
       {/* Floating Trigger Button */}
-      {!isOpen && (
-        <button
-          type="button"
-          onClick={() => setIsOpen(true)}
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white rounded-full shadow-xl shadow-emerald-500/25 hover:shadow-emerald-500/40 transition-all duration-300 hover:scale-105 active:scale-95 group"
-          title="Open SpendWise AI Financial Advisor"
-        >
-          <div className="relative">
-            <Sparkles size={19} className="animate-pulse text-white" />
-            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-300 rounded-full animate-ping" />
-          </div>
-          <span className="text-xs font-black tracking-wide pr-1 text-white">AI Advisor</span>
-          <span className="bg-white/25 text-white text-[10px] uppercase font-black px-1.5 py-0.5 rounded-md tracking-wider">
-            Smart
-          </span>
-        </button>
-      )}
+      <AnimatePresence>
+        {!isOpen && (
+          <motion.button
+            key="ai-trigger-btn"
+            type="button"
+            initial={{ opacity: 0, scale: 0.8, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.8, y: 16 }}
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 24 }}
+            onClick={() => setIsOpen(true)}
+            className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white rounded-full shadow-xl shadow-emerald-500/25 hover:shadow-emerald-500/40 group"
+            title="Open SpendWise AI Financial Advisor"
+          >
+            <div className="relative">
+              <Sparkles size={19} className="animate-pulse text-white" />
+              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-300 rounded-full animate-ping" />
+            </div>
+            <span className="text-xs font-black tracking-wide pr-1 text-white">AI Advisor</span>
+            <span className="bg-white/25 text-white text-[10px] uppercase font-black px-1.5 py-0.5 rounded-md tracking-wider">
+              Smart
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* Floating Chat Window - 100% Zero Side Scrolling */}
-      {isOpen && (
-        <div 
-          className={`fixed bottom-4 sm:bottom-6 right-4 sm:right-6 z-50 w-[94vw] sm:w-[410px] h-[580px] max-h-[85vh] rounded-3xl border flex flex-col overflow-hidden shadow-2xl transition-all ${
-            isDark 
-              ? 'bg-slate-900 border-slate-700/80 shadow-black/70 text-slate-100' 
-              : 'bg-white border-gray-200 shadow-2xl text-gray-900'
-          }`}
-        >
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            key="ai-chat-window"
+            initial={{ opacity: 0, scale: 0.9, y: 24 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.9, y: 24 }}
+            transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+            style={{ transformOrigin: 'bottom right' }}
+            className={`fixed bottom-4 sm:bottom-6 right-4 sm:right-6 z-50 w-[94vw] sm:w-[410px] h-[580px] max-h-[85vh] rounded-3xl border flex flex-col overflow-hidden shadow-2xl ${
+              isDark 
+                ? 'bg-slate-900 border-slate-700/80 shadow-black/70 text-slate-100' 
+                : 'bg-white border-gray-200 shadow-2xl text-gray-900'
+            }`}
+          >
           
           {/* Header */}
           <div className="px-5 py-3.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 text-white flex items-center justify-between shrink-0 shadow-sm">
@@ -326,8 +343,11 @@ export default function AiAdvisorChat() {
             isDark ? 'bg-slate-950/70' : 'bg-gray-50/40'
           }`}>
             {messages.map((m) => (
-              <div 
+              <motion.div 
                 key={m.id}
+                initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.2 }}
                 className={`flex gap-2.5 ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 {m.sender === 'ai' && (
@@ -353,7 +373,7 @@ export default function AiAdvisorChat() {
                     renderFormattedText(m.text)
                   )}
                 </div>
-              </div>
+              </motion.div>
             ))}
 
             {/* Typing Indicator */}
@@ -425,8 +445,9 @@ export default function AiAdvisorChat() {
               {isTyping ? <Loader2 size={16} className="animate-spin text-white" /> : <Send size={15} className="text-white" />}
             </button>
           </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

@@ -19,16 +19,27 @@ import {
   FileText,
   Camera,
   Sparkles,
-  X
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Repeat
 } from 'lucide-react';
 import Card from '../components/common/Card';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
 import NewTransactionModal from '../components/common/NewTransactionModal';
 import AutoLogReceiptModal from '../components/common/AutoLogReceiptModal';
+import { motion } from 'framer-motion';
+import {
+  StaggerContainer,
+  StaggerItem,
+  MotionCard,
+  AnimatedNumber,
+  AnimatedProgressBar
+} from '../components/common/MotionPrimitives';
 import { twMerge } from 'tailwind-merge';
 import { db } from '../firebase';
-import { collection, query, onSnapshot, orderBy } from 'firebase/firestore';
+import { collection, query, onSnapshot, orderBy, addDoc, updateDoc, doc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { 
   Chart as ChartJS, 
   CategoryScale, 
@@ -44,7 +55,7 @@ import { Line } from 'react-chartjs-2';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../hooks/useCurrency';
 import { Link } from 'react-router-dom';
-import { startOfMonth, endOfMonth, format, subDays } from 'date-fns';
+import { startOfMonth, endOfMonth, format, subDays, addMonths, subMonths, eachDayOfInterval } from 'date-fns';
 
 ChartJS.register(
   CategoryScale,
@@ -66,11 +77,15 @@ const Dashboard = () => {
   const [selectedReceipt, setSelectedReceipt] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [budgets, setBudgets] = useState([]);
+  const [recurringBills, setRecurringBills] = useState([]);
+  const [payingBillId, setPayingBillId] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [timeframe, setTimeframe] = useState('30D'); // '7D', '30D', '90D', '6M', '1Y'
+  const [timeframe, setTimeframe] = useState('Month'); // 'Month', '7D', '30D', '90D', '6M', '1Y'
+  const [selectedMonthDate, setSelectedMonthDate] = useState(() => startOfMonth(new Date()));
 
-  const currentMonthLabel = format(new Date(), 'MMM');
-  const fullMonthLabel = format(new Date(), 'MMMM yyyy');
+  const isCurrentMonth = format(selectedMonthDate, 'yyyy-MM') === format(new Date(), 'yyyy-MM');
+  const currentMonthLabel = format(selectedMonthDate, 'MMM');
+  const fullMonthLabel = format(selectedMonthDate, 'MMMM yyyy');
 
   useEffect(() => {
     if (!user) return;
@@ -109,93 +124,114 @@ const Dashboard = () => {
       setBudgets(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (err) => console.error("Budgets dashboard error", err));
 
+    // Listen to recurring bills
+    const rQuery = query(collection(db, 'users', user.uid, 'recurring_bills'));
+    const unsubscribeR = onSnapshot(rQuery, (snap) => {
+      setRecurringBills(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    }, (err) => console.error("Recurring bills dashboard error", err));
+
     return () => {
       unsubscribeT();
       unsubscribeB();
+      unsubscribeR();
     };
   }, [user]);
 
+  // Transactions strictly for the selected month (resets cleanly every new month)
+  const monthTxs = useMemo(() => {
+    const monthStart = startOfMonth(selectedMonthDate);
+    const monthEnd = endOfMonth(selectedMonthDate);
+    return transactions.filter(tx => tx.parsedDate >= monthStart && tx.parsedDate <= monthEnd);
+  }, [transactions, selectedMonthDate]);
+
   const stats = useMemo(() => {
-    const now = new Date();
-    const currentMonthStart = startOfMonth(now);
-    const currentMonthEnd = endOfMonth(now);
-
-    const totalIncome = transactions
-      .filter(tx => tx.amount > 0)
-      .reduce((sum, tx) => sum + tx.amount, 0);
-    const totalExpenses = transactions
-      .filter(tx => tx.amount < 0)
-      .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
-    const totalBalance = totalIncome - totalExpenses;
-
-    // Month-specific stats
-    const monthTxs = transactions.filter(tx => tx.parsedDate >= currentMonthStart && tx.parsedDate <= currentMonthEnd);
     const monthIncome = monthTxs
       .filter(tx => tx.amount > 0)
       .reduce((sum, tx) => sum + tx.amount, 0);
     const monthExpenses = monthTxs
       .filter(tx => tx.amount < 0)
       .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+    const monthBalance = monthIncome - monthExpenses;
 
     const savingsRate = monthIncome > 0 
       ? Math.max(0, ((monthIncome - monthExpenses) / monthIncome) * 100) 
       : 0;
 
     return { 
-      totalBalance, 
-      totalIncome, 
-      totalExpenses, 
+      monthBalance,
       monthIncome, 
       monthExpenses,
       savingsRate
     };
-  }, [transactions]);
+  }, [monthTxs]);
 
   // Chart aggregation based on chosen timeframe
   const chartData = useMemo(() => {
-    let days = 30;
-    let points = 6;
-
-    if (timeframe === '7D') {
-      days = 7;
-      points = 7;
-    } else if (timeframe === '30D') {
-      days = 30;
-      points = 6;
-    } else if (timeframe === '90D') {
-      days = 90;
-      points = 6;
-    } else if (timeframe === '6M') {
-      days = 180;
-      points = 6;
-    } else if (timeframe === '1Y') {
-      days = 365;
-      points = 12;
-    }
-
-    const intervalDays = Math.max(1, Math.floor(days / points));
-
     const labels = [];
     const spendingData = [];
     const incomeData = [];
 
-    for (let i = points - 1; i >= 0; i--) {
-      const pointEnd = subDays(new Date(), i * intervalDays);
-      const pointStart = subDays(pointEnd, intervalDays);
+    if (timeframe === 'Month') {
+      const mStart = startOfMonth(selectedMonthDate);
+      const mEnd = isCurrentMonth ? new Date() : endOfMonth(selectedMonthDate);
+      const allDays = eachDayOfInterval({ start: mStart, end: mEnd });
 
-      const labelFormat = days <= 30 ? 'MMM dd' : 'MMM yyyy';
-      labels.push(format(pointEnd, labelFormat));
+      allDays.forEach(day => {
+        labels.push(format(day, 'MMM dd'));
+        const dayKey = format(day, 'yyyy-MM-dd');
 
-      const periodSpending = transactions
-        .filter(tx => tx.amount < 0 && tx.parsedDate >= pointStart && tx.parsedDate <= pointEnd)
-        .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+        const daySpending = monthTxs
+          .filter(tx => tx.amount < 0 && format(tx.parsedDate, 'yyyy-MM-dd') === dayKey)
+          .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
 
-      const periodIncome = transactions
-        .filter(tx => tx.amount > 0 && tx.parsedDate >= pointStart && tx.parsedDate <= pointEnd)
-        .reduce((sum, tx) => sum + tx.amount, 0);
+        const dayIncome = monthTxs
+          .filter(tx => tx.amount > 0 && format(tx.parsedDate, 'yyyy-MM-dd') === dayKey)
+          .reduce((sum, tx) => sum + tx.amount, 0);
 
-      spendingData.push(periodSpending);
-      incomeData.push(periodIncome);
+        spendingData.push(daySpending);
+        incomeData.push(dayIncome);
+      });
+    } else {
+      let days = 30;
+      let points = 6;
+
+      if (timeframe === '7D') {
+        days = 7;
+        points = 7;
+      } else if (timeframe === '30D') {
+        days = 30;
+        points = 6;
+      } else if (timeframe === '90D') {
+        days = 90;
+        points = 6;
+      } else if (timeframe === '6M') {
+        days = 180;
+        points = 6;
+      } else if (timeframe === '1Y') {
+        days = 365;
+        points = 12;
+      }
+
+      const intervalDays = Math.max(1, Math.floor(days / points));
+
+      for (let i = points - 1; i >= 0; i--) {
+        const pointEnd = subDays(new Date(), i * intervalDays);
+        const pointStart = subDays(pointEnd, intervalDays);
+
+        const labelFormat = days <= 30 ? 'MMM dd' : 'MMM yyyy';
+        labels.push(format(pointEnd, labelFormat));
+
+        const periodSpending = transactions
+          .filter(tx => tx.amount < 0 && tx.parsedDate >= pointStart && tx.parsedDate <= pointEnd)
+          .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+
+        const periodIncome = transactions
+          .filter(tx => tx.amount > 0 && tx.parsedDate >= pointStart && tx.parsedDate <= pointEnd)
+          .reduce((sum, tx) => sum + tx.amount, 0);
+
+        spendingData.push(periodSpending);
+        incomeData.push(periodIncome);
+      }
     }
 
     return {
@@ -227,7 +263,7 @@ const Dashboard = () => {
         }
       ],
     };
-  }, [transactions, timeframe]);
+  }, [transactions, monthTxs, timeframe, selectedMonthDate, isCurrentMonth]);
 
   const chartOptions = {
     responsive: true,
@@ -271,25 +307,56 @@ const Dashboard = () => {
     },
   };
 
-  // Recent 5 transactions
+  // Recent 5 transactions for the selected month (resets cleanly every month)
   const recentTransactions = useMemo(() => {
-    return transactions.slice(0, 5);
-  }, [transactions]);
+    return monthTxs.slice(0, 5);
+  }, [monthTxs]);
 
-  // Top 3 active budgets with calculated spend
+  // Top 3 active budgets with calculated spend for the selected month
   const topBudgets = useMemo(() => {
-    const now = new Date();
-    const currentMonthStart = startOfMonth(now);
-    const currentMonthEnd = endOfMonth(now);
-
-    const monthTxs = transactions.filter(tx => tx.parsedDate >= currentMonthStart && tx.parsedDate <= currentMonthEnd);
     return budgets.slice(0, 3).map(b => {
       const spent = monthTxs
         .filter(tx => tx.category === b.category && tx.amount < 0)
         .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
       return { ...b, spent };
     });
-  }, [budgets, transactions]);
+  }, [budgets, monthTxs]);
+
+  // Unpaid recurring bills for the selected month
+  const selectedMonthKey = format(selectedMonthDate, 'yyyy-MM');
+  const upcomingBills = useMemo(() => {
+    return recurringBills
+      .filter(b => b.isActive !== false && b.lastPaidMonth !== selectedMonthKey)
+      .sort((a, b) => (Number(a.dueDay) || 1) - (Number(b.dueDay) || 1))
+      .slice(0, 3);
+  }, [recurringBills, selectedMonthKey]);
+
+  const handleQuickPayBill = async (bill) => {
+    if (!user || payingBillId) return;
+    setPayingBillId(bill.id);
+    try {
+      await addDoc(collection(db, 'users', user.uid, 'transactions'), {
+        userId: user.uid,
+        amount: -Math.abs(Number(bill.amount) || 0),
+        type: 'expense',
+        category: bill.category || 'Utilities',
+        paymentMethod: bill.paymentMethod || 'Online / UPI',
+        description: `${bill.name} (Recurring)`,
+        date: Timestamp.fromDate(new Date()),
+        createdAt: serverTimestamp(),
+        source: 'recurring_bill',
+        recurringBillId: bill.id,
+      });
+      await updateDoc(doc(db, 'users', user.uid, 'recurring_bills', bill.id), {
+        lastPaidMonth: selectedMonthKey,
+        lastPaidAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.error('Quick pay recurring bill error:', err);
+    } finally {
+      setPayingBillId(null);
+    }
+  };
 
   if (loading) {
     return (
@@ -309,11 +376,42 @@ const Dashboard = () => {
       {/* Top Banner & Quick Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight leading-tight">
-            Financial Overview
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 font-medium mt-1">
-            Welcome back, <span className="text-brand-primary font-bold">{userDisplayName}</span>! Here is your live financial snapshot.
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight leading-tight">
+              Financial Overview
+            </h1>
+            {/* Clean Monthly Switcher Pill */}
+            <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl px-1.5 py-1 shadow-xs">
+              <button
+                type="button"
+                onClick={() => setSelectedMonthDate(prev => subMonths(prev, 1))}
+                className="p-1 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
+                title="Previous month"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedMonthDate(startOfMonth(new Date()))}
+                className="px-2 py-0.5 text-xs font-bold text-gray-800 dark:text-slate-100 flex items-center gap-1.5"
+                title={isCurrentMonth ? 'Current month' : 'Click to jump back to current month'}
+              >
+                <Calendar size={13} className="text-brand-primary dark:text-blue-400" />
+                <span>{fullMonthLabel}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isCurrentMonth}
+                onClick={() => setSelectedMonthDate(prev => addMonths(prev, 1))}
+                className="p-1 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                title="Next month"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          </div>
+          <p className="text-xs sm:text-sm text-gray-500 dark:text-slate-400 font-medium mt-1">
+            Welcome back, <span className="text-brand-primary font-bold">{userDisplayName}</span>! Showing your fresh monthly dashboard for <span className="font-semibold text-gray-700 dark:text-slate-200">{fullMonthLabel}</span>.
           </p>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
@@ -349,75 +447,83 @@ const Dashboard = () => {
       />
 
       {/* 4 Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        {/* Net Balance */}
-        <Card className="hover:border-blue-200 dark:hover:border-blue-900/50 transition-colors">
-          <div className="flex items-start justify-between mb-3">
-            <div className="w-11 h-11 bg-blue-50 dark:bg-blue-950/60 text-brand-primary dark:text-blue-400 rounded-xl flex items-center justify-center">
-              <CreditCard size={20} />
+      <StaggerContainer className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+        {/* Monthly Net Balance */}
+        <StaggerItem>
+          <MotionCard className="hover:border-blue-200 dark:hover:border-blue-900/50 transition-colors">
+            <div className="flex items-start justify-between mb-3">
+              <div className="w-11 h-11 bg-blue-50 dark:bg-blue-950/60 text-brand-primary dark:text-blue-400 rounded-xl flex items-center justify-center">
+                <CreditCard size={20} />
+              </div>
+              <span className="text-brand-primary dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
+                {currentMonthLabel}
+              </span>
             </div>
-            <span className="text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
-              Net Worth
-            </span>
-          </div>
-          <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Total Balance</p>
-          <h2 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white mt-1 whitespace-nowrap">
-            {formatCurrency(stats.totalBalance)}
-          </h2>
-          <p className="text-[11px] text-gray-400 mt-1 font-medium">All recorded accounts</p>
-        </Card>
+            <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Monthly Balance</p>
+            <h2 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white mt-1 whitespace-nowrap">
+              <AnimatedNumber value={stats.monthBalance} formatter={formatCurrency} />
+            </h2>
+            <p className="text-[11px] text-gray-400 mt-1 font-medium">Net for {fullMonthLabel}</p>
+          </MotionCard>
+        </StaggerItem>
 
         {/* Monthly Income */}
-        <Card className="hover:border-green-200 dark:hover:border-green-900/50 transition-colors">
-          <div className="flex items-start justify-between mb-3">
-            <div className="w-11 h-11 bg-green-50 dark:bg-green-950/60 text-green-600 dark:text-green-400 rounded-xl flex items-center justify-center">
-              <TrendingUp size={20} />
+        <StaggerItem>
+          <MotionCard className="hover:border-green-200 dark:hover:border-green-900/50 transition-colors">
+            <div className="flex items-start justify-between mb-3">
+              <div className="w-11 h-11 bg-green-50 dark:bg-green-950/60 text-green-600 dark:text-green-400 rounded-xl flex items-center justify-center">
+                <TrendingUp size={20} />
+              </div>
+              <span className="text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
+                {currentMonthLabel}
+              </span>
             </div>
-            <span className="text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
-              {currentMonthLabel}
-            </span>
-          </div>
-          <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Monthly Income</p>
-          <h2 className="text-2xl sm:text-3xl font-black text-green-600 dark:text-green-400 mt-1 whitespace-nowrap">
-            {formatCurrency(stats.monthIncome)}
-          </h2>
-          <p className="text-[11px] text-gray-400 mt-1 font-medium">Earned this month</p>
-        </Card>
+            <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Monthly Income</p>
+            <h2 className="text-2xl sm:text-3xl font-black text-green-600 dark:text-green-400 mt-1 whitespace-nowrap">
+              <AnimatedNumber value={stats.monthIncome} formatter={formatCurrency} />
+            </h2>
+            <p className="text-[11px] text-gray-400 mt-1 font-medium">Earned this month</p>
+          </MotionCard>
+        </StaggerItem>
 
         {/* Monthly Expenses */}
-        <Card className="hover:border-red-200 dark:hover:border-red-900/50 transition-colors">
-          <div className="flex items-start justify-between mb-3">
-            <div className="w-11 h-11 bg-red-50 dark:bg-red-950/60 text-danger dark:text-red-400 rounded-xl flex items-center justify-center">
-              <TrendingDown size={20} />
+        <StaggerItem>
+          <MotionCard className="hover:border-red-200 dark:hover:border-red-900/50 transition-colors">
+            <div className="flex items-start justify-between mb-3">
+              <div className="w-11 h-11 bg-red-50 dark:bg-red-950/60 text-danger dark:text-red-400 rounded-xl flex items-center justify-center">
+                <TrendingDown size={20} />
+              </div>
+              <span className="text-danger dark:text-red-400 bg-red-50 dark:bg-red-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
+                {currentMonthLabel}
+              </span>
             </div>
-            <span className="text-danger dark:text-red-400 bg-red-50 dark:bg-red-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
-              {currentMonthLabel}
-            </span>
-          </div>
-          <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Monthly Spending</p>
-          <h2 className="text-2xl sm:text-3xl font-black text-danger dark:text-red-400 mt-1 whitespace-nowrap">
-            {formatCurrency(stats.monthExpenses)}
-          </h2>
-          <p className="text-[11px] text-gray-400 mt-1 font-medium">Spent this month</p>
-        </Card>
+            <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Monthly Spending</p>
+            <h2 className="text-2xl sm:text-3xl font-black text-danger dark:text-red-400 mt-1 whitespace-nowrap">
+              <AnimatedNumber value={stats.monthExpenses} formatter={formatCurrency} />
+            </h2>
+            <p className="text-[11px] text-gray-400 mt-1 font-medium">Spent this month</p>
+          </MotionCard>
+        </StaggerItem>
 
         {/* Savings Rate */}
-        <Card className="hover:border-purple-200 dark:hover:border-purple-900/50 transition-colors">
-          <div className="flex items-start justify-between mb-3">
-            <div className="w-11 h-11 bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 rounded-xl flex items-center justify-center">
-              <PiggyBank size={20} />
+        <StaggerItem>
+          <MotionCard className="hover:border-purple-200 dark:hover:border-purple-900/50 transition-colors">
+            <div className="flex items-start justify-between mb-3">
+              <div className="w-11 h-11 bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 rounded-xl flex items-center justify-center">
+                <PiggyBank size={20} />
+              </div>
+              <span className="text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
+                Savings
+              </span>
             </div>
-            <span className="text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/60 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider">
-              Savings
-            </span>
-          </div>
-          <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Savings Rate</p>
-          <h2 className="text-2xl sm:text-3xl font-black text-purple-600 dark:text-purple-400 mt-1 whitespace-nowrap">
-            {stats.savingsRate.toFixed(1)}%
-          </h2>
-          <p className="text-[11px] text-gray-400 mt-1 font-medium">Of monthly earnings saved</p>
-        </Card>
-      </div>
+            <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Savings Rate</p>
+            <h2 className="text-2xl sm:text-3xl font-black text-purple-600 dark:text-purple-400 mt-1 whitespace-nowrap">
+              <AnimatedNumber value={stats.savingsRate} formatter={(v) => `${v.toFixed(1)}%`} />
+            </h2>
+            <p className="text-[11px] text-gray-400 mt-1 font-medium">Of monthly earnings saved</p>
+          </MotionCard>
+        </StaggerItem>
+      </StaggerContainer>
 
       {/* Cashflow & Spending Trend Chart */}
       <Card className="hover:border-gray-200 dark:hover:border-slate-700/60 transition-colors">
@@ -427,22 +533,32 @@ const Dashboard = () => {
             <p className="text-xs text-gray-400 dark:text-slate-400 font-medium mt-0.5">Track your income vs expense curves over time</p>
           </div>
 
-          {/* Timeframe Filter Buttons */}
+          {/* Timeframe Filter Buttons with Sliding Framer Pill */}
           <div className="flex items-center bg-gray-100 dark:bg-slate-800 p-1 rounded-xl w-full sm:w-auto overflow-x-auto justify-between sm:justify-start border border-transparent dark:border-slate-700/60">
-            {['7D', '30D', '90D', '6M', '1Y'].map((tf) => (
-              <button
-                key={tf}
-                onClick={() => setTimeframe(tf)}
-                className={twMerge(
-                  "flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap",
-                  timeframe === tf 
-                    ? "bg-white dark:bg-slate-700 text-gray-900 dark:text-white shadow-sm" 
-                    : "text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white"
-                )}
-              >
-                {tf}
-              </button>
-            ))}
+            {['Month', '7D', '30D', '90D', '6M', '1Y'].map((tf) => {
+              const isActive = timeframe === tf;
+              return (
+                <button
+                  key={tf}
+                  onClick={() => setTimeframe(tf)}
+                  className={twMerge(
+                    "relative flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-lg transition-colors text-center whitespace-nowrap",
+                    isActive
+                      ? "text-gray-900 dark:text-white"
+                      : "text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white"
+                  )}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="dashboardTimeframePill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 bg-white dark:bg-slate-700 rounded-lg shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{tf}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -472,12 +588,12 @@ const Dashboard = () => {
             {recentTransactions.length === 0 ? (
               <div className="py-12 text-center">
                 <Receipt className="w-10 h-10 text-gray-300 dark:text-slate-600 mx-auto mb-2" />
-                <p className="text-xs font-bold text-gray-500 dark:text-slate-400">No recent transactions</p>
+                <p className="text-xs font-bold text-gray-500 dark:text-slate-400">No transactions for {fullMonthLabel} yet</p>
                 <button 
                   onClick={() => setIsModalOpen(true)}
                   className="mt-2 text-xs font-bold text-brand-primary dark:text-blue-400 hover:underline"
                 >
-                  + Add your first transaction
+                  + Add transaction for this month
                 </button>
               </div>
             ) : (
@@ -579,15 +695,14 @@ const Dashboard = () => {
                           {percent.toFixed(0)}%
                         </span>
                       </div>
-                      <div className="h-2 w-full bg-gray-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                        <div 
-                          className={twMerge(
-                            "h-full rounded-full transition-all duration-700",
-                            isOver ? "bg-danger" : percent >= 80 ? "bg-amber-500" : "bg-brand-primary"
-                          )} 
-                          style={{ width: `${clamped}%` }}
-                        />
-                      </div>
+                      <AnimatedProgressBar
+                        percent={clamped}
+                        className="h-2 w-full bg-gray-200 dark:bg-slate-700 rounded-full overflow-hidden"
+                        barClassName={twMerge(
+                          "h-full rounded-full",
+                          isOver ? "bg-danger" : percent >= 80 ? "bg-amber-500" : "bg-brand-primary"
+                        )}
+                      />
                       <div className="flex items-center justify-between text-[10px] text-gray-400 dark:text-slate-400 font-medium">
                         <span>Spent: {formatCurrency(b.spent)}</span>
                         <span>Limit: {formatCurrency(b.goal)}</span>
@@ -600,6 +715,53 @@ const Dashboard = () => {
           </Card>
         </div>
       </div>
+
+      {/* Upcoming Recurring Bills (shown when unpaid bills exist for this month) */}
+      {upcomingBills.length > 0 && (
+        <Card>
+          <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-slate-800 mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                <Repeat size={16} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">Upcoming Bills ({currentMonthLabel})</h3>
+                <p className="text-xs text-gray-400 dark:text-slate-400 font-medium">Scheduled subscriptions & fixed bills due</p>
+              </div>
+            </div>
+            <Link
+              to="/recurring"
+              className="text-xs font-bold text-brand-primary dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+            >
+              Manage <ArrowRight size={14} />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {upcomingBills.map(bill => (
+              <div
+                key={bill.id}
+                className="p-3.5 rounded-xl bg-gray-50/80 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-700/60 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900 dark:text-white truncate">{bill.name}</p>
+                  <p className="text-[11px] text-gray-500 dark:text-slate-400 font-medium">
+                    Due {bill.dueDay}{['st', 'nd', 'rd'][((bill.dueDay + 90) % 100 - 10) % 10 - 1] || 'th'} • {formatCurrency(bill.amount)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={payingBillId === bill.id}
+                  onClick={() => handleQuickPayBill(bill)}
+                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg shrink-0 transition-all active:scale-95 disabled:opacity-50"
+                >
+                  {payingBillId === bill.id ? '...' : 'Pay & Log'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Receipt Preview Modal */}
       {selectedReceipt && (
